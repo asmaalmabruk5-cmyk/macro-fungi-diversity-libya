@@ -1,127 +1,71 @@
-import pandas as pd
-import streamlit as st
-
-st.set_page_config(page_title="Libyan Fungi Checklist Explorer", layout="wide")
-
-EXCEL_FILE = "Libya_Fungi_UNIFIED_FINAL_716_2026_TAXONOMY_UPDATED.xlsx"
-MAIN_SHEET = "📋 القائمة الكاملة (716 نوع)"
-TREND_SHEET = "📈 الاتجاه السنوي"
-
-
-@st.cache_data
-def load_data():
-    df_main = pd.read_excel(EXCEL_FILE, sheet_name=MAIN_SHEET)
-    df_trend = pd.read_excel(EXCEL_FILE, sheet_name=TREND_SHEET)
-    return df_main, df_trend
-
-
-try:
-    df, df_trend = load_data()
-except Exception as e:
-    st.error(f"تعذر قراءة ملف الإكسل: {e}")
-    st.stop()
-
-st.header("استكشاف قاعدة بيانات الفطريات في ليبيا (716 نوع)")
-st.write("فلترة تفاعلية للبيانات وعرض المخططات وتفاصيل السجلات بنفس أسلوب المحاضرة.")
-
-# --- أدوات الفلترة في القائمة الجانبية (Sidebar) ---
-with st.sidebar:
-    st.header("Filter Data")
-
-    phylum_options = sorted(df["الشعبة"].dropna().unique().tolist())
-    selected_phyla = st.multiselect(
-        "الشعبة (Phylum)",
-        options=phylum_options,
-        default=phylum_options,
-    )
-
-    era_options = sorted(df["الحقبة"].dropna().unique().tolist())
-    selected_eras = st.multiselect(
-        "الحقبة (Era)",
-        options=era_options,
-        default=era_options,
-    )
-
-    quality_options = sorted(df["جودة البيانات"].dropna().unique().tolist())
-    selected_quality = st.multiselect(
-        "جودة البيانات",
-        options=quality_options,
-        default=quality_options,
-    )
-
-    valid_years = df["أول توثيق"].dropna()
-    min_yr = int(valid_years.min())
-    max_yr = int(valid_years.max())
-    year_range = st.slider(
-        "نطاق سنة أول توثيق",
-        min_value=min_yr,
-        max_value=max_yr,
-        value=(min_yr, max_yr),
-    )
-
-    include_unknown_year = st.checkbox(
-        "تضمين السجلات التي لا تحتوي على سنة أول توثيق",
-        value=True,
-    )
-
-# --- تطبيق الفلاتر خطوة بخطوة ---
-filtered_df = df.copy()
-
-if selected_phyla:
-    filtered_df = filtered_df[filtered_df["الشعبة"].isin(selected_phyla)]
-else:
-    filtered_df = filtered_df.iloc[0:0]
-
-if selected_eras:
-    filtered_df = filtered_df[filtered_df["الحقبة"].isin(selected_eras)]
-else:
-    filtered_df = filtered_df.iloc[0:0]
-
-if selected_quality:
-    filtered_df = filtered_df[filtered_df["جودة البيانات"].isin(selected_quality)]
-else:
-    filtered_df = filtered_df.iloc[0:0]
-
-year_condition = (filtered_df["أول توثيق"] >= year_range[0]) & (
-    filtered_df["أول توثيق"] <= year_range[1]
-)
-if include_unknown_year:
-    year_condition = year_condition | filtered_df["أول توثيق"].isna()
-
-filtered_df = filtered_df[year_condition]
-
-# --- عرض النتيجة والجدول ---
-st.markdown("---")
-st.write(f"Showing **{len(filtered_df)}** of **{len(df)}** records:")
-st.dataframe(filtered_df, use_container_width=True)
-
-# --- مخططات سريعة ---
-st.markdown("---")
-st.subheader("مقارنة حسب الشعبة والاتجاه السنوي")
-
-col1, col2 = st.columns(2)
-with col1:
-    st.caption("عدد السجلات حسب الشعبة (في النتائج المفلترة)")
-    if not filtered_df.empty:
-        phylum_counts = filtered_df["الشعبة"].value_counts()
-        st.bar_chart(phylum_counts)
-
-with col2:
-    st.caption("الاتجاه السنوي التراكمي للمقالات (1970–2026)")
-    if not df_trend.empty and {"السنة", "التراكمي"}.issubset(df_trend.columns):
-        trend_indexed = df_trend.set_index("السنة")[["التراكمي"]]
-        st.line_chart(trend_indexed)
-
-# --- عرض تفاصيل سجل واحد بصيغة JSON ---
-st.markdown("---")
-st.subheader("عرض تفاصيل سجل محدد (JSON)")
-if not filtered_df.empty:
-    species_choices = filtered_df["الاسم العلمي"].dropna().tolist()
-    chosen_species = st.selectbox("اختر نوعاً لعرض تفاصيله:", options=species_choices)
-    row_dict = (
+row_dict = (
         filtered_df[filtered_df["الاسم العلمي"] == chosen_species]
         .iloc[0]
         .dropna()
         .to_dict()
     )
     st.json(row_dict)
+else:
+    st.info("لا توجد سجلات مطابقة للفلاتر الحالية.")
+
+# --- تبويبات إضافية: الشفافية والشراكة المنضبطة ---
+st.markdown("---")
+tab_quality, tab_suggest = st.tabs([
+    "اكتمال البيانات وشفافية الفجوات",
+    "اقتراح تسجيل جديد (للمراجعة)",
+])
+
+with tab_quality:
+    st.caption("يوضّح هذا الجدول للباحث لماذا تبدو بعض الحقول فارغة أو غير متوفرة في السجلات التاريخية.")
+    completeness = pd.DataFrame({
+        "العمود": df.columns,
+        "مكتمل": [int(df[col].notna().sum()) for col in df.columns],
+        "ناقص": [int(df[col].isna().sum()) for col in df.columns],
+        "النسبة %": [round(df[col].notna().mean() * 100, 1) for col in df.columns],
+    })
+    st.dataframe(completeness, use_container_width=True)
+
+with tab_suggest:
+    st.caption("المقترحات تُحفظ مؤقتاً في الجلسة وتُصدّر كملف CSV للمراجعة؛ لا يُعدَّل الملف المرجعي تلقائياً.")
+    if "suggestions" not in st.session_state:
+        st.session_state.suggestions = []
+
+    with st.form("suggest_form", clear_on_submit=True):
+        sci_name = st.text_input("الاسم العلمي *")
+        genus = st.text_input("الجنس")
+        phylum = st.text_input("الشعبة")
+        location = st.text_input("الموقع")
+        substrate = st.text_input("العائل/الركيزة")
+        first_year = st.text_input("سنة أول توثيق")
+        reference = st.text_input("المرجع / DOI")
+        contributor = st.text_input("اسم المختص المقترِح *")
+        notes = st.text_area("ملاحظات")
+        submitted = st.form_submit_button("إضافة للمسودة")
+
+    if submitted:
+        if sci_name.strip() and contributor.strip():
+            st.session_state.suggestions.append({
+                "الاسم العلمي": sci_name.strip(),
+                "الجنس": genus.strip(),
+                "الشعبة": phylum.strip(),
+                "الموقع": location.strip(),
+                "العائل/الركيزة": substrate.strip(),
+                "أول توثيق": first_year.strip(),
+                "المرجع": reference.strip(),
+                "المقترِح": contributor.strip(),
+                "ملاحظات": notes.strip(),
+                "الحالة": "بانتظار المراجعة والاعتماد",
+            })
+            st.success("تمت إضافة المقترح إلى مسودة الجلسة.")
+        else:
+            st.error("يرجى إدخال الاسم العلمي واسم المختص المقترِح.")
+
+    if st.session_state.suggestions:
+        sugg_df = pd.DataFrame(st.session_state.suggestions)
+        st.dataframe(sugg_df, use_container_width=True)
+        st.download_button(
+            "تحميل المقترحات (CSV) لإرسالها للمراجعة",
+            data=sugg_df.to_csv(index=False).encode("utf-8-sig"),
+            file_name="libya_fungi_suggestions.csv",
+            mime="text/csv",
+        )
